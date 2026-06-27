@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<title>World Cup Typer Firebase</title>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.4/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.4/firebase-database.js"></script>
+
+<style>
+body { font-family:Arial; background:#0f172a; color:white; margin:0; padding:20px; }
+.container { max-width:1400px; margin:auto; }
+.layout { display:flex; gap:10px; }
+.left { flex:1; }
+.right { flex:2; }
+
+.card { background:#1e293b; padding:10px; margin:8px 0; border-radius:10px; }
+
+input, select, button {
+    padding:6px;
+    margin:3px;
+    border-radius:6px;
+    border:none;
+}
+
+button { background:#2563eb; color:white; cursor:pointer; }
+button:hover { background:#1d4ed8; }
+
+.player {
+    cursor:pointer;
+    padding:6px;
+    background:#0f172a;
+    margin:5px 0;
+    border-radius:6px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>⚽ World Cup Typer Firebase</h1>
+
+<div class="layout">
+
+<div class="left">
+
+    <div class="card">
+        <h3>👥 Gracze</h3>
+        <div id="playersList"></div>
+    </div>
+
+    <div class="card">
+        <h3>📊 Szczegóły gracza</h3>
+        <div id="details">Kliknij gracza</div>
+    </div>
+
+</div>
+
+<div class="right">
+
+    <div class="card">
+        <h3>Dodaj gracza</h3>
+        <input id="playerName">
+        <button onclick="addPlayer()">Dodaj</button>
+    </div>
+
+    <div class="card">
+        <h3>Dodaj mecz</h3>
+        <input id="teamA">
+        <input id="teamB">
+        <button onclick="addMatch()">Dodaj</button>
+    </div>
+
+    <div id="matches"></div>
+
+    <div class="card">
+        <h3>🏆 Ranking</h3>
+        <div id="ranking"></div>
+    </div>
+
+</div>
+
+</div>
+
+<script>
+
+// ================= FIREBASE CONFIG (TWOJ) =================
+const firebaseConfig = {
+  apiKey: "AIzaSyDlKHqhLp2VQv1oYp1fHDSnuts1YCFDgbM",
+  authDomain: "elis-2d744.firebaseapp.com",
+  databaseURL: "https://elis-2d744-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "elis-2d744",
+  storageBucket: "elis-2d744.firebasestorage.app",
+  messagingSenderId: "334340126639",
+  appId: "1:334340126639:web:807b5e376e1d35a7aa215a",
+  measurementId: "G-G4NFZQ791V"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// ================= STATE =================
+let players = [];
+let matches = [];
+let selectedPlayer = null;
+
+// ================= LIVE SYNC =================
+db.ref("players").on("value", snap => {
+    players = snap.val() || [];
+    calculatePoints();
+    render();
+});
+
+db.ref("matches").on("value", snap => {
+    matches = snap.val() || [];
+    calculatePoints();
+    render();
+});
+
+// ================= SAVE =================
+function savePlayers(){ db.ref("players").set(players); }
+function saveMatches(){ db.ref("matches").set(matches); }
+
+// ================= PLAYERS =================
+function addPlayer(){
+    let name = document.getElementById("playerName").value;
+    if(!name) return;
+
+    players.push({name, points:0});
+    savePlayers();
+}
+
+// ================= MATCHES =================
+function addMatch(){
+    let a = document.getElementById("teamA").value;
+    let b = document.getElementById("teamB").value;
+    if(!a || !b) return;
+
+    matches.push({
+        a,b,
+        scoreA:null,
+        scoreB:null,
+        adv:null,
+        bets:{},
+        locked:false
+    });
+
+    saveMatches();
+}
+
+// ================= SELECT =================
+function selectPlayer(name){
+    selectedPlayer = name;
+    render();
+}
+
+// ================= BET =================
+function saveBet(i,p){
+
+    let a = document.getElementById(`a_${i}_${p}`).value;
+    let b = document.getElementById(`b_${i}_${p}`).value;
+    let w = document.getElementById(`w_${i}_${p}`).value;
+
+    if(!matches[i].bets) matches[i].bets = {};
+
+    matches[i].bets[p] = {
+        a: parseInt(a),
+        b: parseInt(b),
+        win: w
+    };
+
+    saveMatches();
+}
+
+// ================= RESULT =================
+function setResult(i){
+    matches[i].scoreA = parseInt(document.getElementById(`resA_${i}`).value);
+    matches[i].scoreB = parseInt(document.getElementById(`resB_${i}`).value);
+    matches[i].locked = true;
+
+    saveMatches();
+    calculatePoints();
+}
+
+function setAdv(i){
+    matches[i].adv = document.getElementById(`adv_${i}`).value;
+    saveMatches();
+    calculatePoints();
+}
+
+// ================= POINTS =================
+function calculatePoints(){
+
+    players.forEach(p => p.points = 0);
+
+    matches.forEach(m => {
+
+        players.forEach(p => {
+
+            let b = m.bets?.[p.name];
+            if(!b || !m.locked) return;
+
+            let pts = 0;
+
+            const exact = (b.a == m.scoreA && b.b == m.scoreB);
+
+            const matchWinner =
+                m.scoreA > m.scoreB ? "A" :
+                m.scoreA < m.scoreB ? "B" : "D";
+
+            const betWinner =
+                b.a > b.b ? "A" :
+                b.a < b.b ? "B" : "D";
+
+            if(exact){
+                pts += 3;
+            } else {
+                if(matchWinner === "D" && betWinner === "D") pts += 1;
+                if(matchWinner !== "D" && betWinner === matchWinner) pts += 1;
+            }
+
+            if(b.win == m.adv) pts += 1;
+
+            p.points += pts;
+        });
+    });
+}
+
+// ================= RENDER =================
+function render(){
+
+    document.getElementById("playersList").innerHTML =
+    players.map(p=>`
+        <div class="player" onclick="selectPlayer('${p.name}')">
+            <b>${p.name}</b><br>
+            ${p.points} pkt
+        </div>
+    `).join("");
+
+    document.getElementById("matches").innerHTML =
+    matches.map((m,i)=>`
+
+        <div class="card">
+
+            <h3>${m.a} vs ${m.b}</h3>
+
+            ⚽ <input id="resA_${i}" style="width:40px" value="${m.scoreA ?? ''}">
+            :
+            <input id="resB_${i}" style="width:40px" value="${m.scoreB ?? ''}">
+            <button onclick="setResult(${i})">Zapisz</button>
+
+            <h4>Awans</h4>
+            <select id="adv_${i}">
+                <option value="A">${m.a}</option>
+                <option value="B">${m.b}</option>
+            </select>
+            <button onclick="setAdv(${i})">OK</button>
+
+            <hr>
+
+            ${players.map(p=>`
+                <div>
+                    <b>${p.name}</b><br>
+
+                    ⚽ <input id="a_${i}_${p.name}" style="width:40px"> :
+                    <input id="b_${i}_${p.name}" style="width:40px">
+
+                    🏆 <select id="w_${i}_${p.name}">
+                        <option value="A">${m.a}</option>
+                        <option value="B">${m.b}</option>
+                    </select>
+
+                    <button onclick="saveBet(${i},'${p.name}')">OK</button>
+                </div>
+            `).join("")}
+
+        </div>
+
+    `).join("");
+
+    let sorted = [...players].sort((a,b)=>b.points-a.points);
+
+    document.getElementById("ranking").innerHTML =
+    sorted.map((p,i)=>`
+        <div class="card">${i+1}. ${p.name} - ${p.points} pkt</div>
+    `).join("");
+}
+
+render();
+
+</script>
+
+</body>
+</html>
